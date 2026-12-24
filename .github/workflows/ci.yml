@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Tests (guards, parser, agent logic, hostile policy, end-to-end, held-out lock)
+        run: python -m unittest discover -s tests -v
+      - name: Dev evaluation runs and writes the report
+        run: python -m webagent evals > /dev/null
+      - name: A single task, step by step
+        run: python -m webagent trace D05
