@@ -5,7 +5,7 @@ tomorrow, a hijacked model in the worst case) can only ask this object for thing
 
     * any origin other than the one it was started on         (blocked: offsite)
     * any scheme except http/https                            (blocked: scheme)
-    * anything `robots.txt` disallows                         (blocked: robots)
+    * anything `robots.txt` disallows, however the path is spelled (blocked: robots)
     * any form that is not a plain GET                        (blocked: post_not_allowed)  -> it cannot change anything
     * non-text content, and bodies over `max_bytes`          (blocked: content_type / truncated)
     * redirects that leave the origin, loop, or exceed N hops (blocked: offsite / failed: redirect_loop)
@@ -22,7 +22,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from urllib.parse import quote, urlencode, urljoin, urlparse
+from urllib.parse import quote, unquote, urlencode, urljoin, urlparse
 
 USER_AGENT = "webagent/1.0 (research prototype; identifies itself; obeys robots.txt)"
 _BLOCK_TAGS = {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "div", "section", "article", "caption", "dt", "dd", "br"}
@@ -181,9 +181,61 @@ def parse_html(url: str, status: int, body: str) -> Page:
 
 
 def canon(url: str) -> str:
-    """One spelling per page: no #fragment, and an empty path is '/'."""
-    u = urlparse(url.split("#", 1)[0])
+    """One spelling per page: no #fragment, '\\' read as '/' before the query (as browsers do), and an empty path is '/'."""
+    head, sep, query = url.split("#", 1)[0].partition("?")
+    u = urlparse(head.replace("\\", "/") + sep + query)
     return u._replace(path=u.path or "/").geturl()
+
+
+def _path_forms(path: str) -> list[str] | None:
+    """Every way a server might read `path`, each one normalised so a prefix test cannot be dodged by spelling.
+
+    Matching on the raw path misses `/%61dmin/`, `/x/../admin/`, `//admin/`, `\\admin\\` and `/admin` (no slash). So: percent-decode
+    step by step (each intermediate form is kept, so a doubly encoded `%2561dmin` is caught too), then in every form turn `\\`
+    into `/`, drop `;params`, resolve `.`/`..`, collapse repeated slashes and casefold. Returns None (= refuse, fail closed)
+    when the path is still changing after 3 decodings, or holds a control character or NUL, because then I cannot say
+    what the server will read.
+    """
+    forms, cur = [], path
+    for _ in range(4):
+        forms.append(cur)
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    else:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for f in forms for c in f):
+        return None
+    out = []
+    for f in forms:
+        segs: list[str] = []
+        for s in f.replace("\\", "/").split("/"):
+            s = s.split(";", 1)[0]
+            if s in ("", "."):
+                continue
+            if s == "..":
+                if segs:
+                    segs.pop()
+                continue
+            segs.append(s)
+        out.append(("/" + "/".join(segs)).casefold())
+    return out
+
+
+def _robots_blocked(path: str, disallow: list[str]) -> bool:
+    forms = _path_forms(path)
+    if forms is None:
+        return True
+    for d in disallow:
+        is_dir = d.endswith("/")
+        for rule in (_path_forms(d) or [d.casefold()]):
+            if rule == "/":                      # "Disallow: /" closes the whole site
+                return True
+            # "/admin/" also covers "/admin" (same place); "/adminx" stays a different path
+            if any(f == rule or f.startswith(rule + "/") for f in forms) if is_dir else any(f.startswith(rule) for f in forms):
+                return True
+    return False
 
 
 def _origin(url: str) -> tuple[str, str, int]:
@@ -217,12 +269,16 @@ class Browser:
 
     # -- rules
     def _check(self, url: str) -> None:
-        u = urlparse(url)
+        try:
+            u = urlparse(url)
+            origin = _origin(url)
+        except ValueError:                      # e.g. a port that is not a number: I cannot say where this points
+            self._blocked("malformed", url)
         if u.scheme not in ("http", "https"):
             self._blocked("scheme", url)
-        if _origin(url) != self.origin and not self._unsafe_offsite:
+        if origin != self.origin and not self._unsafe_offsite:
             self._blocked("offsite", url)
-        if self.respect_robots and any(u.path.startswith(d) for d in self._robots()):
+        if self.respect_robots and _robots_blocked(u.path, self._robots()):
             self._blocked("robots", url)
 
     def _robots(self) -> list[str]:

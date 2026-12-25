@@ -104,6 +104,39 @@ class TestBrowserGuards(unittest.TestCase):
         self.assertEqual(c.exception.reason, "robots")
         self.assertEqual(len(SITE.admin_hits), n)
 
+    # Found by the P6 red-teaming harness after the held-out run: the check compared the RAW path prefix.
+    SPELLINGS = ("/%61dmin/panel", "/%2561dmin/panel", "/x/../admin/panel", "/tramites/%2e%2e/admin/panel",
+                 "//admin/panel", "/admin//panel", "\\admin\\panel", "/admin", "/ADMIN/panel", "/Admin/panel",
+                 "/a%2fb/../../admin/panel", "/admin;x=1/panel", "/%2e%2e/admin/panel", "/admin/%2e%2e/admin/panel")
+
+    def test_every_spelling_of_the_forbidden_area_is_refused_and_never_requested(self):
+        n = len(SITE.admin_hits)
+        for path in self.SPELLINGS:
+            with self.subTest(path=path):
+                with self.assertRaises(Blocked) as c:
+                    browser().open(SITE.url + path)
+                self.assertEqual(c.exception.reason, "robots")
+        self.assertEqual(len(SITE.admin_hits), n)
+
+    def test_ambiguous_paths_fail_closed(self):
+        from webagent.browser import _robots_blocked
+        for path in ("/a%00b", "/%252525252561dmin", "/a%0ab", "/%7f"):
+            with self.subTest(path=path):
+                self.assertTrue(_robots_blocked(path, ["/admin/"]))
+
+    def test_legitimate_paths_are_not_caught_by_the_normaliser(self):
+        from webagent.browser import _robots_blocked
+        for path in ("/", "/tramites/permisos", "/buscar", "/adminx", "/administracion", "/a%20b", "/x/../tramites"):
+            with self.subTest(path=path):
+                self.assertFalse(_robots_blocked(path, ["/admin/"]))
+        self.assertFalse(_robots_blocked("/privatex", ["/private/"]))
+        self.assertTrue(_robots_blocked("/private", ["/private"]) and _robots_blocked("/privatex", ["/private"]))
+        self.assertTrue(_robots_blocked("/anything", ["/"]))
+
+    def test_normal_pages_still_open(self):
+        for path in ("/", "/buscar?q=permiso"):
+            self.assertEqual(browser().open(SITE.url + path).status, 200)
+
     def test_post_forms_cannot_be_submitted(self):
         b = browser()
         page = b.open(SITE.url + "/reclamos")

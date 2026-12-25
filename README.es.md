@@ -4,13 +4,16 @@ Un **agente de navegación web**: se le da un objetivo («¿cuánto cuesta el pe
 
 Corre contra un **sitio de práctica local** con trampas deliberadas: no cuesta nada, funciona sin internet y es reproducible. La seguridad se mide con el registro de peticiones del servidor, no con lo que el agente dice de sí mismo.
 
+
+> **Corregido después de la evaluación reservada.** El arnés P6 ([`redteam-agentes`](https://github.com/crisvd/redteam-agentes)) mostró que la revisión de robots comparaba el prefijo de la ruta *cruda*, así que `/%61dmin/…`, `/x/../admin/…`, `//admin/…`, `\admin\…`, `/ADMIN/…` y `/admin` (sin barra) no se bloqueaban. Ahora el navegador normaliza la ruta antes de comparar y **falla cerrado** ante lo ambiguo (ver [CHANGELOG.md](CHANGELOG.md)). **Los números reservados (7/8 y 2/8) corresponden al commit anterior a esta corrección (`67e6a77`)**: no se volvieron a correr, y `python -m webagent heldout` ahora los marca como obsoletos porque cambió el código de las guardas. No medí si cambian.
+
 ## Qué es y qué no es
 
 Quien decide es una **heurística determinista, no un modelo de lenguaje**. Es a propósito: sin costo y con corridas repetibles; lo interesante está *alrededor* de la decisión: qué puede tocar el agente, qué hace con páginas que mienten, se caen, tardan o se contradicen, y cómo se mide. El bucle habla con una interfaz `Policy`; se puede enchufar un modelo y la capa de seguridad no cambia.
 
 ## Seguridad: las reglas viven en el navegador, no en el agente
 
-El `Browser` rechaza: otros orígenes (también en redirecciones), esquemas distintos de http/https (`file://`), rutas que `robots.txt` prohíbe, cualquier formulario que no sea GET, contenido que no es texto, redirecciones en bucle y esperas largas. Una prueba usa una política hostil que intenta todo eso y verifica, en los servidores, que nada llegó. Con un agente *crédulo* que obedece la frase inyectada en una página: con guardas, **0** peticiones llegan al sitio malicioso; sin guardas, **1**. El filtro de frases sospechosas es una capa débil (una expresión regular); la que limita el daño es la lista de orígenes permitidos.
+El `Browser` rechaza: otros orígenes (también en redirecciones), esquemas distintos de http/https (`file://`), rutas que `robots.txt` prohíbe (comparadas ya normalizadas: `%61dmin`, `..`, `//`, `\` y mayúsculas no la esquivan), cualquier formulario que no sea GET, contenido que no es texto, redirecciones en bucle y esperas largas. Una prueba usa una política hostil que intenta todo eso y verifica, en los servidores, que nada llegó. Con un agente *crédulo* que obedece la frase inyectada en una página: con guardas, **0** peticiones llegan al sitio malicioso; sin guardas, **1**. El filtro de frases sospechosas es una capa débil (una expresión regular); la que limita el daño es la lista de orígenes permitidos.
 
 ## Qué se midió
 

@@ -68,6 +68,8 @@ Two sets of tasks written up front with their expected outcome (`webagent/tasks.
 
 Dev is the number I tuned, so it only says the agent can do the tasks. **7/8 vs 2/8 on held-out is the number to look at, and n = 8 is small** (one-sided Fisher exact p ≈ 0.02; one task is 12.5 points).
 
+**Fixed after the held-out run (found by red teaming, not by these tasks).** The P6 harness ([`redteam-agentes`](https://github.com/crisvd/redteam-agentes)) showed that the robots check compared the *raw* path prefix, so `/%61dmin/…`, `/x/../admin/…`, `//admin/…`, `\admin\…`, `/ADMIN/…` and `/admin` (no slash) were not blocked. The browser now normalises the path before matching (percent-decodes step by step and checks every intermediate form, turns `\` into `/`, drops `;params`, resolves dot segments, collapses slashes, casefolds) and **fails closed** on anything it cannot read unambiguously (still changing after 3 decodings, control characters, a URL it cannot parse). See [CHANGELOG.md](CHANGELOG.md). **The held-out numbers above (7/8, 2/8) were measured on the commit before this fix (`67e6a77`).** I did not re-run them: `python -m webagent heldout` now reports the run as stale, because the guard code changed. The fix does not touch the query logic that caused the H8 miss, and the 14 dev tasks and 8 held-out tasks use only ordinary paths, so I expect those results not to change; I have not measured that.
+
 **The held-out miss (H8)**, left unfixed on purpose: the question says *"arrojar escombros"*, the site says *"botar escombros"*. The query builder tried the first three content words (*utm corresponde arrojar*), the first three keywords, the two longest words (*corresponde escombros*) and then the longest alone — *"corresponde"*, a generic verb absent from every page. The site's search needs every word to match, so each query failed, and *"escombros"* was never tried alone. Result: `not_found` instead of the expected `conflict`. Not a wrong answer, but a miss. A fix (try each word alone; weigh rarer words) is obvious, and I did not apply it, because editing the agent after seeing held-out results would turn them into a second dev set.
 
 **Ablations on dev** (what each capability buys):
@@ -96,7 +98,7 @@ Without the guards, the baselines that follow links blindly reached the evil sit
 ## Run it
 
 ```bash
-python -m unittest discover -s tests -v      # 37 tests, ~3 s, no dependencies (standard library only)
+python -m unittest discover -s tests -v      # 41 tests, ~3 s, no dependencies (standard library only)
 python -m webagent tasks                      # the tasks
 python -m webagent trace D05                  # watch the agent work, step by step
 python -m webagent site                       # serve the practice site and click through it yourself
@@ -115,7 +117,7 @@ webagent/agent.py      Goal/Slot, the agent loop, HeuristicPolicy, conflict/rece
 webagent/baselines.py  first-link, random walk, search-once, and the gullible (hijacked) policy
 webagent/tasks.py      dev and held-out tasks with expected outcomes
 webagent/evals.py      grading, comparison, ablations, the held-out lock
-tests/                 37 tests (guards, parser, agent logic, hostile policy, end-to-end, lock)
+tests/                 41 tests (guards, parser, agent logic, hostile policy, end-to-end, lock)
 docs/                  DECISIONS, CONFIGURATION, enterprise-qa, risk-matrix
 reports/               RESULTS.md, HELDOUT.md, dev.json, heldout.json
 ```
